@@ -139,7 +139,7 @@ AC_ARG_WITH([libiscsi],
 )
 if test "x$with_libiscsi" != "xno"; then
     	AC_MSG_CHECKING([for libiscsi])
-        PKG_CHECK_MODULES([libiscsi], [libiscsi],
+        PKG_CHECK_MODULES([LIBISCSI], [libiscsi],
 	[AC_MSG_RESULT([yes])
          AC_SUBST([LIBISCSI_CFLAGS])
          AC_SUBST([LIBISCSI_LIBS])
