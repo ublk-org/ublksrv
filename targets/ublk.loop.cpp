@@ -17,6 +17,40 @@ struct loop_tgt_data {
 	unsigned long offset;
 };
 
+/*
+ * The logical block size to expose for a regular backing file, or 0 when
+ * direct IO can't be used on it.
+ *
+ * st_blksize is the filesystem's preferred IO size, not an alignment:
+ * Lustre reports 4MB, which ublk_param_is_valid() rejects.  STATX_DIOALIGN
+ * reports what O_DIRECT really needs, so use it when the filesystem
+ * answers and keep st_blksize when it doesn't.
+ */
+static unsigned int loop_dio_bs(int fd, const struct stat *st)
+{
+#ifdef STATX_DIOALIGN
+	struct statx stx;
+
+	if (!statx(fd, "", AT_EMPTY_PATH, STATX_DIOALIGN, &stx) &&
+			(stx.stx_mask & STATX_DIOALIGN)) {
+		unsigned int align = stx.stx_dio_offset_align;
+
+		/* zero means the file can't be opened with O_DIRECT */
+		if (!align)
+			return 0;
+		/*
+		 * ublk_param_is_valid() rejects logical_bs_shift > 12, so an
+		 * alignment we can't expose has to stay buffered rather than
+		 * take IO errors.
+		 */
+		if (align > 4096 || (align & (align - 1)))
+			return 0;
+		return align < 512 ? 512 : align;
+	}
+#endif
+	return st->st_blksize;
+}
+
 static bool backing_supports_discard(char *name)
 {
 	int fd;
@@ -209,10 +243,16 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 		p.basic.physical_bs_shift = ilog2(pbs);
 		can_discard = backing_supports_discard(file);
 	} else if (S_ISREG(st.st_mode)) {
+		unsigned int bs = loop_dio_bs(fd, &st);
+
 		bytes = st.st_size;
 		can_discard = true;
-		p.basic.logical_bs_shift = ilog2(st.st_blksize);
-		p.basic.physical_bs_shift = ilog2(st.st_blksize);
+		if (!bs) {
+			buffered_io = 1;
+		} else {
+			p.basic.logical_bs_shift = ilog2(bs);
+			p.basic.physical_bs_shift = ilog2(st.st_blksize);
+		}
 	} else {
 		bytes = 0;
 	}
