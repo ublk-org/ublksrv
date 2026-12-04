@@ -792,7 +792,7 @@ const struct ublksrv_queue *ublksrv_queue_init_flags(const struct ublksrv_dev *t
 				goto fail;
 			}
 		//q->ios[i].buf_addr = malloc(io_buf_size);
-		if (!q->ios[i].buf_addr) {
+		if (!q->ios[i].buf_addr && ublksrv_queue_use_buf(q)) {
 			ublk_err("ublk dev %d queue %d io %d alloc io_buf failed",
 					q->dev->ctrl_dev->dev_info.dev_id, q->q_id, i);
 			goto fail;
