@@ -440,7 +440,10 @@ struct ublksrv_ctrl_dev_info {
 	__u16	nr_hw_queues;
 	__u16	queue_depth;
 	__u16	state;
-	__u16	io_desc_size;
+	union {
+		__u16	io_desc_size;
+		__u16	pad0;	/* old name */
+	};
 
 	__u32	max_io_buf_bytes;
 	__u32	dev_id;

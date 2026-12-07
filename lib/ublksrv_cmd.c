@@ -167,6 +167,16 @@ struct ublksrv_ctrl_dev *__ublksrv_ctrl_init(struct ublksrv_dev_data *data, bool
 	struct ublksrv_ctrl_dev_info *info = &dev->dev_info;
 	int ret;
 
+	/*
+	 * The library still assumes a fixed sizeof(struct ublksrv_io_desc),
+	 * so it can't handle a custom io_desc_size yet.
+	 */
+	if (data->flags & UBLK_F_IO_DESC_SIZE) {
+		fprintf(stderr, "UBLK_F_IO_DESC_SIZE isn't supported by libublksrv\n");
+		free(dev);
+		return NULL;
+	}
+
 	dev->ctrl_fd = open(CTRL_DEV, O_RDWR);
 	if (dev->ctrl_fd < 0) {
 		fprintf(stderr, "control dev %s can't be opened: %m\n", CTRL_DEV);
@@ -527,7 +537,7 @@ void ublksrv_ctrl_dump(struct ublksrv_ctrl_dev *dev, const char *jbuf)
                         info->max_io_buf_bytes,
 			info->ublksrv_pid,
 			ublksrv_dev_state_desc(dev));
-        printf("\tflags 0x%llx [%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s ]\n",
+        printf("\tflags 0x%llx [%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s ]\n",
                         info->flags,
                         info->flags & UBLK_F_SUPPORT_ZERO_COPY ? " SUPPORT_ZERO_COPY" : "",
                         info->flags & UBLK_F_AUTO_BUF_REG ? " AUTO_ZC" : "",
@@ -548,7 +558,10 @@ void ublksrv_ctrl_dump(struct ublksrv_ctrl_dev *dev, const char *jbuf)
                         info->flags & UBLK_F_INTEGRITY ? " INTEGRITY" : "",
                         info->flags & UBLK_F_SAFE_STOP_DEV ? " SAFE_STOP_DEV" : "",
                         info->flags & UBLK_F_NO_AUTO_PART_SCAN ? " NO_AUTO_PART_SCAN" : "",
-                        info->flags & UBLK_F_SHMEM_ZC ? " SHMEM_ZC" : "");
+                        info->flags & UBLK_F_SHMEM_ZC ? " SHMEM_ZC" : "",
+                        info->flags & UBLK_F_IO_DESC_SIZE ? " IO_DESC_SIZE" : "");
+	if (info->flags & UBLK_F_IO_DESC_SIZE)
+		printf("\tio_desc_size %u\n", info->io_desc_size);
 	printf("\tublkc: %u:%d ublkb: %u:%u owner: %u:%u\n",
 			p.devt.char_major, p.devt.char_minor,
 			p.devt.disk_major, p.devt.disk_minor,
