@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 get_user_id()
 {
@@ -51,7 +51,7 @@ test_ublk()
 	local ugid=$2
 	local ublk_script=`mktemp`
 
-	echo "#!/bin/bash" >> $ublk_script
+	echo "#!/usr/bin/env bash" >> $ublk_script
 	echo "ublk add -t null -n 10 --unprivileged" >> $ublk_script
 	echo "ublk list" >> $ublk_script
 	echo "sleep 2" >> $ublk_script
