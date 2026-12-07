@@ -48,7 +48,8 @@ void setmysockopt(int sock) {
 }
 
 void err_nonfatal(const char *s) {
-	char s1[150], *s2;
+	char s1[150];
+	const char *s2;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wstringop-truncation"
 	strncpy(s1, s, sizeof(s1));
