@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <string.h>
 #include <errno.h>
+#include <limits.h>
 
 #include <sched.h>
 #include "ublksrv_utils.h"
@@ -33,7 +34,7 @@ static int vfio_open_cdev(const char *pci_addr)
 	char sysfs_path[256];
 	DIR *dir;
 	struct dirent *entry;
-	char dev_path[256];
+	char dev_path[PATH_MAX];
 	int fd = -1;
 
 	snprintf(sysfs_path, sizeof(sysfs_path),
