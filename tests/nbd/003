@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # SPDX-License-Identifier: MIT or GPL-2.0
 
 . common/fio_common
@@ -13,7 +13,7 @@ modprobe nbd
 file=`_create_image "nbd" "none" $NBD_SIZE`
 
 nbd-client -d $nbd_dev
-nbd-client $NBDSRV $nbd_dev -C 2
+nbd-client $NBDSRV $nbd_dev --connections 2
 
 __run_dev_perf_no_create "nbd" 2  $nbd_dev
 
