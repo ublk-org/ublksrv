@@ -200,6 +200,8 @@
 <para>
   <command>
     add -t loop ... {-f, --file} FILE [--buffered_io] [-o, --offset OFFSET]
+    [--logical-block-size BYTES] [--physical-block-size BYTES]
+    [--block-size-from-fs-hint]
   </command>
 </para>
 <variablelist>
@@ -221,6 +223,40 @@
   <listitem>
     <para>
       Offset skips first NUM sectors on backing file.
+    </para>
+  </listitem>
+  </varlistentry>
+  <varlistentry><term><option>--logical-block-size</option></term>
+  <listitem>
+    <para>
+      Logical block size of the ublk device, in bytes. A power of two
+      from 512 up to the page size. Both block sizes default to the
+      backing file's st_blksize.
+    </para>
+    <para>
+      For direct i/o the value must be at least the alignment the
+      backing file needs, otherwise <command>ublk add</command> fails.
+    </para>
+  </listitem>
+  </varlistentry>
+  <varlistentry><term><option>--physical-block-size</option></term>
+  <listitem>
+    <para>
+      Physical block size of the ublk device, in bytes. A power of two,
+      not smaller than the logical block size.
+    </para>
+  </listitem>
+  </varlistentry>
+  <varlistentry><term><option>--block-size-from-fs-hint</option></term>
+  <listitem>
+    <para>
+      Take the logical block size from the direct i/o alignment the
+      filesystem reports for the backing file, via STATX_DIOALIGN.
+      Buffered i/o is used instead when the filesystem reports no
+      alignment, or one that cannot be used as a block size.
+    </para>
+    <para>
+      Ignored when <option>--logical-block-size</option> is given.
     </para>
   </listitem>
   </varlistentry>
