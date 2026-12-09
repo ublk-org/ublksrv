@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT or GPL-2.0-only
+
+# Test the loop block size options
+
+. common/fio_common
+. common/loop_common
+
+echo "run loop block size test"
+
+file=`_create_loop_image "data" $LO_IMG_SZ`
+RES=0
+
+# <description> <expected logical bs, or "fail"> <extra params...>
+__check_bs() {
+	local desc=$1
+	local want=$2
+	shift 2
+
+	export T_TYPE_PARAMS="-t loop -q 1 $@ -f $file"
+	local dev=`__create_ublk_dev`
+
+	if [ "$want" == "fail" ]; then
+		if [ -b "$dev" ]; then
+			echo -e "\t$desc: expected failure, got $dev"
+			__remove_ublk_dev `__ublk_dev_id $dev`
+			RES=1
+		else
+			echo -e "\t$desc: rejected, as expected"
+		fi
+		return
+	fi
+
+	if [ ! -b "$dev" ]; then
+		echo -e "\t$desc: ublk add failed"
+		RES=1
+		return
+	fi
+
+	local got=`cat /sys/block/${dev#/dev/}/queue/logical_block_size`
+	if [ "$got" != "$want" ]; then
+		echo -e "\t$desc: logical block size $got, expected $want"
+		RES=1
+	else
+		echo -e "\t$desc: logical block size $got"
+	fi
+	__remove_ublk_dev `__ublk_dev_id $dev`
+}
+
+# The explicit 512 case needs the backing filesystem to take 512 byte direct
+# IO; where it needs more, the alignment check rejects the size by design.
+__backing_takes_512() {
+	local probe=`mktemp -p ${UBLK_TMP_DIR} ublk_loop_probe_XXXXX`
+	local rc=0
+
+	dd if=/dev/zero of=$probe bs=512 count=1 oflag=direct > /dev/null 2>&1 || rc=1
+	rm -f $probe
+	return $rc
+}
+
+if __backing_takes_512; then
+	__check_bs "explicit 512"        512  --logical-block-size 512
+else
+	echo -e "\texplicit 512: skipped, the backing filesystem needs more than 512 bytes"
+fi
+__check_bs "explicit 4096"       4096 --logical-block-size 4096
+__check_bs "not a power of two"  fail --logical-block-size 1000
+__check_bs "below the minimum"   fail --logical-block-size 256
+__check_bs "physical below logical" fail --logical-block-size 4096 --physical-block-size 512
+
+# The hint takes whatever the backing filesystem reports, so the exact size
+# depends on where UBLK_TMP_DIR lives.  Check the properties it must hold:
+# a power of two, at least 512, no more than the page size.
+export T_TYPE_PARAMS="-t loop -q 1 --block-size-from-fs-hint -f $file"
+dev=`__create_ublk_dev`
+if [ ! -b "$dev" ]; then
+	echo -e "\tfs hint: ublk add failed"
+	RES=1
+else
+	bs=`cat /sys/block/${dev#/dev/}/queue/logical_block_size`
+	page=`getconf PAGESIZE`
+	if [ "$bs" -lt 512 ] || [ "$bs" -gt "$page" ] ||
+			[ $((bs & (bs - 1))) -ne 0 ]; then
+		echo -e "\tfs hint: logical block size $bs is not a power of two in [512, $page]"
+		RES=1
+	else
+		echo -e "\tfs hint: logical block size $bs"
+	fi
+	__remove_ublk_dev `__ublk_dev_id $dev`
+fi
+
+_remove_loop_image $file
+exit $RES
