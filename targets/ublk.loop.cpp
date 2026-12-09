@@ -125,6 +125,46 @@ static int loop_recover_tgt(struct ublksrv_dev *dev, int type)
 	return loop_setup_tgt(dev, type);
 }
 
+enum {
+	LOOP_OPT_LOGICAL_BS = 256,
+	LOOP_OPT_PHYSICAL_BS,
+};
+
+/*
+ * The offset alignment O_DIRECT needs on this backing file, as the
+ * filesystem reports it, or -1 when it reports none.  It is a requirement
+ * rather than a preference, so it may not be lowered.
+ */
+static int loop_dio_align(int fd)
+{
+#ifdef STATX_DIOALIGN
+	struct statx stx;
+
+	/* a zero memory alignment means the file can't do direct IO at all */
+	if (!statx(fd, "", AT_EMPTY_PATH, STATX_DIOALIGN, &stx) &&
+			(stx.stx_mask & STATX_DIOALIGN))
+		return stx.stx_dio_mem_align ?
+			(int)stx.stx_dio_offset_align : 0;
+#endif
+	return -1;
+}
+
+/* a block size in bytes, which has to be a power of two */
+static int loop_parse_block_size(const char *arg, unsigned int *bs)
+{
+	unsigned long val;
+	char *end;
+
+	val = strtoul(arg, &end, 0);
+	if (end == arg || *end != '\0' || !val || val > (1UL << 30))
+		return -EINVAL;
+	if (val & (val - 1))
+		return -EINVAL;
+
+	*bs = (unsigned int)val;
+	return 0;
+}
+
 static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 		*argv[])
 {
@@ -136,6 +176,10 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 		{ "file",		1,	NULL, 'f' },
 		{ "buffered_io",	no_argument, &buffered_io, 1},
 		{ "offset",		required_argument, NULL, 'o'},
+		{ "logical-block-size",	required_argument, NULL,
+			LOOP_OPT_LOGICAL_BS },
+		{ "physical-block-size", required_argument, NULL,
+			LOOP_OPT_PHYSICAL_BS },
 		{ NULL }
 	};
 	unsigned long long bytes;
@@ -165,6 +209,9 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 	};
 	bool can_discard = false;
 	unsigned long offset = 0;
+	unsigned int lbs = 0, pbs = 0;
+	unsigned int page_size = (unsigned int)sysconf(_SC_PAGESIZE);
+	int backing_align = -1;
 
 	if (ublksrv_is_recovering(cdev))
 		return loop_recover_tgt(dev, 0);
@@ -180,11 +227,38 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 		case 'o':
 			offset = strtoul(optarg, NULL, 10);
 			break;
+		case LOOP_OPT_LOGICAL_BS:
+			if (loop_parse_block_size(optarg, &lbs)) {
+				ublk_err("%s: bad logical block size %s\n",
+						__func__, optarg);
+				return -EINVAL;
+			}
+			break;
+		case LOOP_OPT_PHYSICAL_BS:
+			if (loop_parse_block_size(optarg, &pbs)) {
+				ublk_err("%s: bad physical block size %s\n",
+						__func__, optarg);
+				return -EINVAL;
+			}
+			break;
 		}
 	}
 
 	if (!file)
 		return -1;
+
+	if (lbs && (lbs < 512 || lbs > page_size)) {
+		ublk_err("%s: logical block size %u out of [512, %u]\n",
+				__func__, lbs, page_size);
+		return -EINVAL;
+	}
+
+	/* 256M is the largest physical block size NVMe can express */
+	if (pbs && (pbs < 512 || ilog2(pbs) > 28)) {
+		ublk_err("%s: physical block size %u out of [512, 256M]\n",
+				__func__, pbs);
+		return -EINVAL;
+	}
 
 	fd = open(file, O_RDWR);
 	if (fd < 0) {
@@ -196,36 +270,86 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 	if (fstat(fd, &st) < 0)
 		return -2;
 
+	/* a negative alignment means the filesystem doesn't say */
+	if (S_ISREG(st.st_mode))
+		backing_align = loop_dio_align(fd);
+
 	if (S_ISBLK(st.st_mode)) {
-		unsigned int bs, pbs;
+		unsigned int dev_lbs, dev_pbs;
 
 		if (ioctl(fd, BLKGETSIZE64, &bytes) != 0)
 			return -1;
-		if (ioctl(fd, BLKSSZGET, &bs) != 0)
+		if (ioctl(fd, BLKSSZGET, &dev_lbs) != 0)
 			return -1;
-		if (ioctl(fd, BLKPBSZGET, &pbs) != 0)
+		if (ioctl(fd, BLKPBSZGET, &dev_pbs) != 0)
 			return -1;
-		p.basic.logical_bs_shift = ilog2(bs);
-		p.basic.physical_bs_shift = ilog2(pbs);
+		backing_align = dev_lbs;
+		p.basic.logical_bs_shift = ilog2(dev_lbs);
+		p.basic.physical_bs_shift = ilog2(dev_pbs);
 		can_discard = backing_supports_discard(file);
 	} else if (S_ISREG(st.st_mode)) {
 		bytes = st.st_size;
 		can_discard = true;
-		p.basic.logical_bs_shift = ilog2(st.st_blksize);
-		p.basic.physical_bs_shift = ilog2(st.st_blksize);
+		/*
+		 * st_blksize is only a guess, and once the caller has given a
+		 * logical block size it is not a better physical block size
+		 * than the default either.
+		 */
+		if (!lbs) {
+			p.basic.logical_bs_shift = ilog2(st.st_blksize);
+			p.basic.physical_bs_shift = ilog2(st.st_blksize);
+		}
 	} else {
 		bytes = 0;
 	}
 
+	if (lbs)
+		p.basic.logical_bs_shift = ilog2(lbs);
+
+	if (lbs && !buffered_io && backing_align > 0 &&
+			lbs < (unsigned int)backing_align) {
+		ublk_err("%s: logical block size %u is below the %d bytes %s needs for direct IO\n",
+				__func__, lbs, backing_align, file);
+		return -EINVAL;
+	}
+
+	if (p.basic.physical_bs_shift < p.basic.logical_bs_shift)
+		p.basic.physical_bs_shift = p.basic.logical_bs_shift;
+
+	/*
+	 * only a size guessed from st_blksize is capped at 4096, since
+	 * st_blksize is a preferred IO size rather than an alignment.  An
+	 * explicit size is a real value, so it may go up to the page size.
+	 */
+	if (!buffered_io &&
+			(!ublk_param_is_valid(&p, lbs ? ilog2(page_size) : 12) ||
+			 fcntl(fd, F_SETFL, O_DIRECT))) {
+		if (lbs)
+			return -EINVAL;
+		buffered_io = 1;
+	}
+
 	/*
 	 * in case of buffered io, use common bs/pbs so that all FS
-	 * image can be supported
+	 * image can be supported, but keep whatever the caller asked
+	 * for: buffered io puts no alignment requirement on it.
 	 */
-	if (buffered_io || !ublk_param_is_valid(&p, 12) ||
-			fcntl(fd, F_SETFL, O_DIRECT)) {
+	if (buffered_io && !lbs) {
 		p.basic.logical_bs_shift = 9;
 		p.basic.physical_bs_shift = 12;
-		buffered_io = 1;
+	}
+
+	/* physical is resolved against the logical size actually used */
+	if (pbs) {
+		if (ilog2(pbs) < p.basic.logical_bs_shift) {
+			ublk_err("%s: physical block size %u below logical %u\n",
+					__func__, pbs,
+					1U << p.basic.logical_bs_shift);
+			return -EINVAL;
+		}
+		p.basic.physical_bs_shift = ilog2(pbs);
+	} else if (p.basic.physical_bs_shift < p.basic.logical_bs_shift) {
+		p.basic.physical_bs_shift = p.basic.logical_bs_shift;
 	}
 
 	if (bytes > 0) {
@@ -576,8 +700,11 @@ static void loop_deinit_tgt(const struct ublksrv_dev *dev)
 static void loop_cmd_usage()
 {
 	printf("\t-f backing_file [--buffered_io] [--offset NUM]\n");
+	printf("\t\t[--logical-block-size BYTES] [--physical-block-size BYTES]\n");
 	printf("\t\tdefault is direct IO to backing file\n");
 	printf("\t\toffset skips first NUM sectors on backing file\n");
+	printf("\t\tblock sizes are powers of two, logical up to the page size;\n");
+	printf("\t\tboth default to the backing file's st_blksize\n");
 }
 
 static const struct ublksrv_tgt_type  loop_tgt_type = {
