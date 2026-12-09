@@ -132,19 +132,24 @@ enum {
 
 /*
  * The offset alignment O_DIRECT needs on this backing file, as the
- * filesystem reports it, or -1 when it reports none.  It is a requirement
- * rather than a preference, so it may not be lowered.
+ * filesystem reports it, or -1 when it reports none.  *mem_align is set to
+ * the alignment the user buffer needs.  Both are requirements rather than
+ * preferences, so neither may be lowered.
  */
-static int loop_dio_align(int fd)
+static int loop_dio_align(int fd, unsigned int *mem_align)
 {
+	*mem_align = 0;
+
 #ifdef STATX_DIOALIGN
 	struct statx stx;
 
 	/* a zero memory alignment means the file can't do direct IO at all */
 	if (!statx(fd, "", AT_EMPTY_PATH, STATX_DIOALIGN, &stx) &&
-			(stx.stx_mask & STATX_DIOALIGN))
+			(stx.stx_mask & STATX_DIOALIGN)) {
+		*mem_align = stx.stx_dio_mem_align;
 		return stx.stx_dio_mem_align ?
 			(int)stx.stx_dio_offset_align : 0;
+	}
 #endif
 	return -1;
 }
@@ -212,6 +217,7 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 	unsigned int lbs = 0, pbs = 0;
 	unsigned int page_size = (unsigned int)sysconf(_SC_PAGESIZE);
 	int backing_align = -1;
+	unsigned int dio_mem_align = 0;
 
 	if (ublksrv_is_recovering(cdev))
 		return loop_recover_tgt(dev, 0);
@@ -272,7 +278,7 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 
 	/* a negative alignment means the filesystem doesn't say */
 	if (S_ISREG(st.st_mode))
-		backing_align = loop_dio_align(fd);
+		backing_align = loop_dio_align(fd, &dio_mem_align);
 
 	if (S_ISBLK(st.st_mode)) {
 		unsigned int dev_lbs, dev_pbs;
@@ -348,6 +354,24 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 	if (buffered_io && !lbs) {
 		p.basic.logical_bs_shift = 9;
 		p.basic.physical_bs_shift = 12;
+	}
+
+	/*
+	 * The offset alignment alone is not enough: the user buffer has to be
+	 * aligned as well, and with zero copy the request pages reach the
+	 * backing file as they are.  Only ever tighten it: a filesystem that
+	 * needs less than the 511 already declared costs nothing to over
+	 * align, while one needing more gets IO errors without it.  And only
+	 * where a block size was asked for, so the default path keeps the
+	 * alignment it has always had.
+	 */
+	if (!buffered_io && lbs && dio_mem_align &&
+			!(dio_mem_align & (dio_mem_align - 1))) {
+		unsigned int align = dio_mem_align > page_size ?
+			page_size : dio_mem_align;
+
+		if (align - 1 > p.dma.alignment)
+			p.dma.alignment = align - 1;
 	}
 
 	/* physical is resolved against the logical size actually used */
