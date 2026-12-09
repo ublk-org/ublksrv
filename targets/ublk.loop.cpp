@@ -321,12 +321,23 @@ static int loop_init_tgt(struct ublksrv_dev *dev, int type, int argc, char
 	 * st_blksize is a preferred IO size rather than an alignment.  An
 	 * explicit size is a real value, so it may go up to the page size.
 	 */
-	if (!buffered_io &&
-			(!ublk_param_is_valid(&p, lbs ? ilog2(page_size) : 12) ||
-			 fcntl(fd, F_SETFL, O_DIRECT))) {
-		if (lbs)
+	if (!buffered_io) {
+		const char *why = NULL;
+
+		if (!ublk_param_is_valid(&p, lbs ? ilog2(page_size) : 12))
+			why = "block size can't be used";
+		else if (fcntl(fd, F_SETFL, O_DIRECT))
+			why = "can't be opened O_DIRECT";
+
+		if (why && lbs) {
+			ublk_err("%s: %s %s\n", __func__, file, why);
 			return -EINVAL;
-		buffered_io = 1;
+		}
+		if (why) {
+			ublk_log("%s: %s %s, buffered IO instead\n",
+					__func__, file, why);
+			buffered_io = 1;
+		}
 	}
 
 	/*
