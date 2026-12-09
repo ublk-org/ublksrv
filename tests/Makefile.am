@@ -37,6 +37,7 @@ EXTRA_DIST = \
 	loop/010 \
 	loop/012 \
 	loop/013 \
+	loop/014 \
 	nbd/001 \
 	nbd/002 \
 	nbd/003 \
