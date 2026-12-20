@@ -2,12 +2,12 @@
 .\"     Title: ublk
 .\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
 .\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
-.\"      Date: 10/20/2026
+.\"      Date: 12/20/2026
 .\"    Manual: ublk: manage ublk devices
 .\"    Source: ublk
 .\"  Language: English
 .\"
-.TH "UBLK" "1" "10/20/2026" "ublk" "ublk: manage ublk devices"
+.TH "UBLK" "1" "12/20/2026" "ublk" "ublk: manage ublk devices"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -133,7 +133,7 @@ The null device type does not take any extra options\&.
 .PP
 Extra options for the loop device type:
 .PP
-\fB add \-t loop \&.\&.\&. {\-f, \-\-file} FILE [\-\-buffered_io] [\-o, \-\-offset OFFSET] \fR
+\fB add \-t loop \&.\&.\&. {\-f, \-\-file} FILE [\-\-buffered_io] [\-o, \-\-offset OFFSET] [\-\-logical\-block\-size BYTES] [\-\-physical\-block\-size BYTES] [\-\-block\-size\-from\-fs\-hint] \fR
 .PP
 \fB\-f, \-\-file\fR
 .RS 4
@@ -148,6 +148,29 @@ Use buffered i/o for accessing the backing file\&. Default is direct i/o\&.
 \fB\-\-offset\fR
 .RS 4
 Offset skips first NUM sectors on backing file\&.
+.RE
+.PP
+\fB\-\-logical\-block\-size\fR
+.RS 4
+Logical block size of the ublk device, in bytes\&. A power of two from 512 up to the page size\&. Both block sizes default to the backing file\*(Aqs st_blksize\&.
+.sp
+For direct i/o the value must be at least the alignment the backing file needs, otherwise
+\fBublk add\fR
+fails\&.
+.RE
+.PP
+\fB\-\-physical\-block\-size\fR
+.RS 4
+Physical block size of the ublk device, in bytes\&. A power of two, not smaller than the logical block size\&.
+.RE
+.PP
+\fB\-\-block\-size\-from\-fs\-hint\fR
+.RS 4
+Take the logical block size from the direct i/o alignment the filesystem reports for the backing file, via STATX_DIOALIGN\&. Buffered i/o is used instead when the filesystem reports no alignment, or one that cannot be used as a block size\&.
+.sp
+Ignored when
+\fB\-\-logical\-block\-size\fR
+is given\&.
 .RE
 .PP
 Example: Create a loop block device
