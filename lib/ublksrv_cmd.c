@@ -125,7 +125,13 @@ static int __ublksrv_ctrl_cmd(struct ublksrv_ctrl_dev *dev,
 		return ret;
 	}
 
-	ret = io_uring_peek_cqe(&dev->ring, &cqe);
+	/*
+	 * io_uring_submit_and_wait() returns the number of submitted SQEs
+	 * even if the wait was interrupted, so the CQE may not be here yet.
+	 */
+	do {
+		ret = io_uring_wait_cqe(&dev->ring, &cqe);
+	} while (ret == -EINTR);
 	if (ret < 0) {
 		fprintf(stderr, "wait cqe: %s\n", strerror(-ret));
 		return ret;
