@@ -497,7 +497,7 @@ static int ublksrv_prep_epoll_sqe(struct _ublksrv_queue *q)
 		return -1;
 	}
 
-	io_uring_prep_poll_multishot(sqe, q->epollfd, POLLIN);
+	io_uring_prep_poll_add(sqe, q->epollfd, POLLIN);
 	io_uring_sqe_set_data64(sqe, user_data);
 	return 0;
 }

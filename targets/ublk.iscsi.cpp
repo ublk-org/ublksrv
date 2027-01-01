@@ -65,24 +65,31 @@ void rw_async_cb(struct iscsi_context *iscsi, int status, void *command_data, vo
 	scsi_free_scsi_task(task);
 }
 
-void iscsi_socket_cb(struct ublksrv_queue *q, int revents)
+static void iscsi_update_events(const struct ublksrv_queue *q)
 {
 	struct iscsi_queue_data *q_data = iscsi_get_queue_data(q);
 	struct iscsi_context *iscsi = q_data->iscsi_data->iscsi;
-	int events;
-
-	if (iscsi_service(iscsi, revents) < 0) {
-		ublk_err("iscsi_service failed\n");
-	}
+	int events = iscsi_which_events(iscsi);
 
 	/* This is the fast path so only call ublksrv_epoll_mod_fd() if the set
 	 * of events have changed.
 	 */
-	events = iscsi_which_events(iscsi);
 	if (events != q_data->events) {
-		ublksrv_epoll_mod_fd(q, iscsi_get_fd(iscsi), events);
+		ublksrv_epoll_mod_fd((struct ublksrv_queue *)q,
+				     iscsi_get_fd(iscsi), events);
 		q_data->events = events;
 	}
+}
+
+void iscsi_socket_cb(struct ublksrv_queue *q, int revents)
+{
+	struct iscsi_queue_data *q_data = iscsi_get_queue_data(q);
+
+	if (iscsi_service(q_data->iscsi_data->iscsi, revents) < 0) {
+		ublk_err("iscsi_service failed\n");
+	}
+
+	iscsi_update_events(q);
 }
 
 static int iscsi_tgt_read(const struct ublksrv_queue *q,
@@ -249,6 +256,9 @@ static int iscsi_handle_io_async(const struct ublksrv_queue *q,
 	if (ret) {
 		ublksrv_complete_io(q, data->tag, ret);
 	}
+
+	/* libiscsi only queued the command, so poll for POLLOUT to send it */
+	iscsi_update_events(q);
 	return ret;
 }
 
@@ -403,6 +413,7 @@ static int iscsi_init_tgt(struct ublksrv_dev *dev, int type, int argc,
 			.physical_bs_shift	= 12,
 			.io_opt_shift		= 12,
 			.io_min_shift		= 9,
+			.max_sectors		= info->max_io_buf_bytes >> 9,
 		},
 	};
 	static const struct option lo_longopts[] = {
