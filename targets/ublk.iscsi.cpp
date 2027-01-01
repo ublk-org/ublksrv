@@ -413,6 +413,7 @@ static int iscsi_init_tgt(struct ublksrv_dev *dev, int type, int argc,
 			.physical_bs_shift	= 12,
 			.io_opt_shift		= 12,
 			.io_min_shift		= 9,
+			.max_sectors		= info->max_io_buf_bytes >> 9,
 		},
 	};
 	static const struct option lo_longopts[] = {
