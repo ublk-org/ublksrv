@@ -444,6 +444,8 @@ static int iscsi_init_tgt(struct ublksrv_dev *dev, int type, int argc,
 	}
 
 	iscsi_data = iscsi_init(iscsiurl, initiator);
+	if (iscsi_data == NULL)
+		return -EINVAL;
 	switch (iscsi_data->block_size) {
 	case 512:
 		p.basic.logical_bs_shift	= 9;
@@ -508,6 +510,8 @@ static int iscsi_init_queue(const struct ublksrv_queue *q,
 		return ret;
 	}
 	data->iscsi_data = iscsi_init(url, initiator);
+	if (data->iscsi_data == NULL)
+		return -EINVAL;
 	iscsi = data->iscsi_data->iscsi;
 	ublksrv_epoll_add_fd((struct ublksrv_queue *)q, iscsi_get_fd(iscsi), iscsi_which_events(iscsi), iscsi_socket_cb);
 	return 0;
